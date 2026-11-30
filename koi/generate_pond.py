@@ -22,8 +22,14 @@ A(s) grows toward the tail, so the head barely moves while the tail sweeps.
 The body, fins, eyes and color patches are defined in fish coordinates (s, v)
 and projected onto that bent spine, so everything flexes together. FRAMES
 frames are computed per tail beat and SVG interpolates between them with
-<animate attributeName="d">. The route is a closed Catmull-Rom spline that the
-koi follows with <animateMotion rotate="auto">.
+<animate attributeName="d">.
+
+How they avoid each other
+-------------------------
+Each swimmer has a loop to follow, but the actual motion is simulated (see
+"choreography"): it keeps to a timetable, dodges and gives way to anyone on a
+collision course, swerves around rocks, and any contact left is smoothed out of
+the whole trail. The result is baked into <animateMotion keyPoints/keyTimes>.
 """
 
 from __future__ import annotations
@@ -38,7 +44,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 W, H = 1000, 340      # pond size in px
-FRAMES = 16           # frames per tail beat
+FRAMES = 24           # frames per tail beat
 TAU = math.tau
 
 MONTHS = ["January", "February", "March", "April", "May", "June", "July",
@@ -198,6 +204,7 @@ PEC_RAYS = [(0.02, 0.135), (0.09, 0.185), (0.15, 0.165)]
 # ─────────────────────────────────── koi ───────────────────────────────────
 
 class Koi:
+    frames = FRAMES
     def __init__(self, rng, uid, variety, L, depth):
         self.uid, self.variety, self.L, self.depth = uid, variety, L, depth
         self.W = 0.148 * L                       # max half-width of the body
@@ -283,8 +290,8 @@ class Koi:
         F = {k: [] for k in ("body", "tail", "trays", "pec", "pel", "frays", "hl1", "hl2",
                              "dorsal", "barb", "ex1", "ey1", "ex2", "ey2")}
         F["layers"] = [[] for _ in layers]
-        for i in range(FRAMES):
-            ph = TAU * i / FRAMES
+        for i in range(self.frames):
+            ph = TAU * i / self.frames
 
             def m(s, v):
                 return self.map(s, v, ph)
@@ -331,8 +338,7 @@ class Koi:
                        '</linearGradient>')
         out.append(f'<path id="{u}b" d="{F["body"][0]}">{anim("d", F["body"], T, b)}</path>')
         fin, fop, rays = sp["fin"], sp["fin_op"], sp["rays"]
-        g = [f'<animateMotion dur="{self.dur:.1f}s" begin="{self.begin:.1f}s" repeatCount="indefinite" '
-             f'rotate="auto" path="{self.route.d}"/>',
+        g = [self.motion_xml,
              morph(F["tail"], f'fill="{fin}" fill-opacity="{fop}"', T, b),
              morph(F["trays"], f'fill="none" stroke="{rays}" stroke-opacity=".3" stroke-width=".7"', T, b),
              morph(F["pel"], f'fill="{fin}" fill-opacity="{fop}"', T, b),
@@ -627,11 +633,11 @@ class Swimmer(Koi):
                             [self.map(s, -self.width(s), ph) for s in reversed(S[1:])])
 
     def motion(self):
-        return (f'<animateMotion dur="{self.dur:.1f}s" begin="{self.begin:.1f}s" repeatCount="indefinite" '
-                f'rotate="auto" path="{self.route.d}"/>')
+        return self.motion_xml
 
 
 class Orca(Swimmer):
+    frames = 20
     """Orcas swim by beating their flukes up and down, so from above the body barely
     sways sideways: the flukes look shorter and longer as they rise and fall."""
 
@@ -660,8 +666,8 @@ class Orca(Swimmer):
         layers = [[self.blob_sv(bl) for bl in blobs] for _, _, blobs in self.patches]
         F = {k: [] for k in ("body", "fluke", "pec", "dorsal", "blow", "hl1", "hl2")}
         L_ = [[] for _ in layers]
-        for i in range(FRAMES):
-            ph = TAU * i / FRAMES
+        for i in range(self.frames):
+            ph = TAU * i / self.frames
 
             def m(s, v):
                 return self.map(s, v, ph)
@@ -695,6 +701,7 @@ class Orca(Swimmer):
 
 
 class Penguin(Swimmer):
+    frames = 12
     """A swimming penguin: a little torpedo that 'flies' underwater with its flippers."""
 
     def __init__(self, rng, uid, L, speed):
@@ -724,8 +731,8 @@ class Penguin(Swimmer):
         layers = [[self.blob_sv(bl) for bl in blobs] for _, blobs in self.patches]
         F = {k: [] for k in ("body", "flip", "feet", "beak", "hl")}
         L_ = [[] for _ in layers]
-        for i in range(FRAMES):
-            ph = TAU * i / FRAMES
+        for i in range(self.frames):
+            ph = TAU * i / self.frames
 
             def m(s, v):
                 return self.map(s, v, ph)
@@ -935,7 +942,7 @@ def place_rocks(rng, swimmers, pads, plans=(("bears", (64, 76)), ("penguins", (4
     rocks = list(rocks or [])
 
     def free(x, y, r):
-        if any(math.hypot(x - rx, y - ry) < r + rr + 25 for rx, ry, rr, _ in rocks):
+        if any(math.hypot(x - rx, y - ry) < r + rr + 95 for rx, ry, rr, _ in rocks):   # room to swim between
             return False
         if any(math.hypot(x - px, y - py) < r + pr + 8 for px, py, pr in pads):
             return False
@@ -960,7 +967,8 @@ def place_rocks(rng, swimmers, pads, plans=(("bears", (64, 76)), ("penguins", (4
                     y = rng.uniform(0.7 * r, H - 0.7 * r)
                 else:               # anywhere
                     x, y = rng.uniform(r, W - r), rng.uniform(r, H - r)
-                corner = (x < 1.4 * r or x > W - 1.4 * r) and (y < 1.4 * r or y > H - 1.4 * r)
+                c = 1.4 * r + 30
+                corner = (x < c or x > W - c) and (y < c or y > H - c)
                 if not corner and free(x, y, r):
                     rocks.append((x, y, r, "bear" if kind == "bears" and r < 60 else kind))
                     placed = True
@@ -973,7 +981,7 @@ def place_rocks(rng, swimmers, pads, plans=(("bears", (64, 76)), ("penguins", (4
 def arctic(seed, kois, pads):
     """Orcas, swimming penguins, and rocks with polar bears and penguins on them."""
     rng = random.Random(seed * 1_000_003 + 17)
-    swimmers, surface = [], []
+    swimmers = []
 
     # ── a mother orca and her calf, side by side ──
     Lm = rng.uniform(108, 120)
@@ -991,10 +999,12 @@ def arctic(seed, kois, pads):
         if route.min_radius() < 0.95 * Lm or route.visible() < 0.55:
             continue
         lane = route
-        for d in (rng.choice((-1, 1)) * 40,):
+        side = rng.choice((-1, 1))
+        for d in (side * 42, -side * 42):          # the calf swims beside its mother, inside or outside
             alt = Route(offset_pts(pts, d))
-            if alt.min_radius() >= 0.95 * calf.L and alt.visible() >= 0.5:
+            if alt.min_radius() >= 0.95 * calf.L and alt.visible() >= 0.45:
                 lane = alt
+                break
         options.append((route, lane))
 
     best = None
@@ -1017,33 +1027,26 @@ def arctic(seed, kois, pads):
               ([("penguins", (42, 54))] if "penguins" not in have else []) + \
               ([("bear", (50, 60))] if bear_rocks < 2 else [])
     if missing:
-        rocks = place_rocks(rrng, crowd, [], missing, rocks)
+        # (everyone steers around rocks now, so a crowded day may put one in somebody's way)
+        rocks = place_rocks(rrng, kois, [], missing, rocks)
+        if sum(k.startswith("bear") for *_, k in rocks) < 2 or not any(k == "penguins" for *_, k in rocks):
+            have = [kind for *_, kind in rocks]
+            missing = ([("penguins", (42, 54))] if "penguins" not in have else []) + \
+                      ([("bear", (50, 60))] if sum(k.startswith("bear") for k in have) < 2 else [])
+            rocks = place_rocks(rrng, [], [], missing, rocks)
     outlines = [rock_outline(rng, r) for _, _, r, _ in rocks]
 
     if mom.route:
         mom.dur = round(mom.route.length / mom.speed, 1)
-        lag = (0.012 if calf.route is not mom.route else 0.55 * Lm / mom.route.length) * mom.dur
+        lag = (0.012 if calf.route is not mom.route else 1.5 * Lm / mom.route.length) * mom.dur
         mom.begin = -round(rng.uniform(lag + 1, mom.dur), 1)
         calf.dur, calf.begin = mom.dur, mom.begin + lag
         calf.speed = calf.route.length / calf.dur
         calf.period = 0.8 * calf.L / calf.speed
         calf.beat_begin = -rng.uniform(0, calf.period)
+        for o in (mom, calf):
+            o.kind, o.group, o.phase = "orca", "pod", (-o.begin / o.dur) % 1
         swimmers += [mom, calf]
-        for o in (mom, calf):     # breathe at the surface a couple of times per lap
-            chosen = []
-            for _ in range(200):
-                if len(chosen) == (2 if o is mom else 1):
-                    break
-                f = rng.uniform(0.02, 0.9)
-                if any(abs(f - c) < 0.2 for c in chosen):
-                    continue
-                (px, py), (tx, ty) = o.route.at(f)
-                hx, hy = px + tx * 0.24 * o.L, py + ty * 0.24 * o.L
-                if 40 < hx < W - 40 and 30 < hy < H - 30 and all(math.hypot(hx - x, hy - y) > r + 20
-                                                                  for x, y, r, _ in rocks):
-                    chosen.append(f)
-                    surface.append((ripple(hx, hy, o.dur, f, o.begin, rng.uniform(40, 52), rings=2),
-                                    spout(hx, hy, o.dur, f, o.begin)))
 
     # ── a little line of penguins swimming near their rock ──
     home = next(((x, y, r) for x, y, r, kind in rocks if kind == "penguins"), (W / 2, H / 2, 0))
@@ -1069,6 +1072,7 @@ def arctic(seed, kois, pads):
             p = Penguin(rng, f"p{j}", Lp * rng.uniform(0.92, 1.05), speed)
             p.route, p.dur = peng_route, dur
             p.begin = lead + j * 1.5 * Lp / speed
+            p.kind, p.group, p.phase = "penguin", "line", (-p.begin / p.dur) % 1
             swimmers.append(p)
 
     # ── rocks, and who sits on them ──
@@ -1106,8 +1110,8 @@ def arctic(seed, kois, pads):
         tops.append("".join(top))
     return dict(rocks=rocks, swimmers=swimmers,
                 hidden_pads={i for i, (px, py, pr) in enumerate(pads)
-                             if any(math.hypot(px - x, py - y) < pr + r + 8 for x, y, r, _ in rocks)}, floor="".join(floor), tops="".join(tops),
-                ripples="".join(r for r, _ in surface), spouts="".join(s for _, s in surface))
+                             if any(math.hypot(px - x, py - y) < pr + r + 8 for x, y, r, _ in rocks)},
+                floor="".join(floor), tops="".join(tops))
 
 
 ARCTIC_DEFS = (
@@ -1120,6 +1124,415 @@ ARCTIC_DEFS = (
     '<stop offset=".6" stop-color="#eef9f7" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>'
     '</radialGradient>'
 )
+
+
+# ─────────────────────────────── choreography ───────────────────────────────
+# Nobody rides on rails, and nobody swims through anybody else.
+#
+# 1. Timetables. Each group (a koi, the orca pod, the line of penguins) has a
+#    loop and a timetable for it: whole laps per PERIOD, with slow surges and
+#    small bursts of speed. The timetables are tuned (simulated annealing) so
+#    that groups tend to reach the places where their loops cross at different
+#    moments.
+# 2. Steering. Every swimmer is then simulated: it follows its loop by pure
+#    pursuit, speeds up or slows down to keep to its timetable, never turns
+#    tighter than its body allows, looks ahead to dodge and give way to anyone
+#    on a collision course, and swerves around rocks.
+# 3. Contacts. Whatever still touches is pushed apart (the bigger body moves
+#    less), and nobody ever ends up on a rock: a small collision system.
+# 4. Baking. The simulation runs for two PERIODs; the second is kept, faded into
+#    the first so the pond loops seamlessly, and baked into
+#    <animateMotion keyPoints="…" keyTimes="…">.
+
+PERIOD = 180.0   # s · after this the whole pond repeats exactly
+STEP = 1 / 16    # s · simulation step
+BAKE = 8         # one keyframe every BAKE steps (0.5 s)
+LOOK = 2.5       # s · how far ahead swimmers watch for collisions
+
+BODY = {  # collision circles along the body: (offset along the heading / L, radius / W)
+    "koi": [(0.17, 0.95), (-0.15, 0.95), (-0.5, 0.65), (-0.88, 0.95)],
+    "orca": [(0.15, 1.0), (-0.15, 1.0), (-0.45, 0.7), (-0.78, 1.45)],
+    "penguin": [(0.1, 0.8), (-0.2, 1.0), (-0.55, 0.6)],
+}
+
+
+class Timetable:
+    """Where a group is on its loop at time t: whole laps per PERIOD, with surges and bursts."""
+
+    def __init__(self, members, rng):
+        lead = members[0]
+        self.members = members
+        self.laps = max(1, round(PERIOD * lead.speed / lead.route.length))
+        self.D = PERIOD / self.laps
+        self.phase = lead.phase
+        for f in members:
+            f.lag = (lead.phase - f.phase) % 1.0
+            v = f.route.length / self.D
+            f.period *= f.speed / v          # tail beats keep pace with the new speed
+            f.speed = v
+            f.circles = [(o * f.L, r * f.W + 3) for o, r in BODY[f.kind]]
+            f.reach = max(abs(o) + r for o, r in f.circles)
+        self.mods = [[rng.uniform(0.06, 0.16), rng.randint(2, 5), rng.uniform(0, TAU)],   # slow surges
+                     [rng.uniform(0.02, 0.06), rng.randint(6, 11), rng.uniform(0, TAU)]]  # little bursts
+
+    def at(self, t):
+        u, k = self.phase + t / self.D, 1.0
+        for a, n, ps in self.mods:
+            w = TAU * n / PERIOD
+            u -= a * (math.cos(w * t + ps) - math.cos(ps)) / (w * self.D)
+            k += a * math.sin(w * t + ps)
+        return u, k
+
+    def bodies(self, t):
+        U, _ = self.at(t)
+        out = []
+        for f in self.members:
+            (x, y), (tx, ty) = f.route.at((U - f.lag) % 1.0)
+            out.append((x, y, f.reach + 6, [(x + tx * o, y + ty * o, r + 6) for o, r in f.circles]))
+        return out
+
+
+def clash(A, B):
+    """How much two sets of bodies overlap (0 when they keep their distance)."""
+    cost = 0.0
+    for x1, y1, r1, c1 in A:
+        for x2, y2, r2, c2 in B:
+            if math.hypot(x1 - x2, y1 - y2) > r1 + r2:
+                continue
+            for a in c1:
+                for b in c2:
+                    gap = math.hypot(a[0] - b[0], a[1] - b[1]) - a[2] - b[2]
+                    if gap < 0:
+                        cost += gap * gap
+    return cost
+
+
+def plan_timetables(groups, rng, rounds=400):
+    """Simulated annealing over phases and surges so groups meet at crossings as little as possible."""
+    times = [k * 1.0 for k in range(int(PERIOD))]
+    pos = [[g.bodies(t) for t in times] for g in groups]
+    n = len(groups)
+    pair = {(i, j): sum(clash(pos[i][k], pos[j][k]) for k in range(len(times)))
+            for i in range(n) for j in range(i + 1, n)}
+    total = sum(pair.values())
+    temp = max(total, 1.0) * 0.03
+    for _ in range(rounds):
+        if total == 0:
+            break
+        i = rng.randrange(n)
+        g = groups[i]
+        saved = (g.phase, [m[:] for m in g.mods])
+        g.phase = (g.phase + rng.gauss(0, 0.06)) % 1.0
+        for m, top in zip(g.mods, (0.22, 0.08)):
+            m[0] = min(max(m[0] + rng.gauss(0, 0.03), 0.0), top)
+            m[2] += rng.gauss(0, 0.5)
+        new_pos = [g.bodies(t) for t in times]
+        new_pair = {key: sum(clash(new_pos[k], pos[key[1] if key[0] == i else key[0]][k]) for k in range(len(times)))
+                    for key in pair if i in key}
+        new_total = total - sum(pair[key] for key in new_pair) + sum(new_pair.values())
+        if new_total <= total or rng.random() < math.exp((total - new_total) / temp):
+            pos[i], total = new_pos, new_total
+            pair.update(new_pair)
+        else:
+            g.phase, g.mods = saved
+        temp *= 0.99
+    return total
+
+
+def repel(mine, theirs, space, heading, gain):
+    """Push away from nearby circles; also report how hard to brake if they are ahead."""
+    px = py = 0.0
+    brake = 1.0
+    ch, sh = heading
+    for x1, y1, r1 in mine:
+        for x2, y2, r2 in theirs:
+            ex, ey = x1 - x2, y1 - y2
+            dist = math.hypot(ex, ey) or 1e-6
+            gap = dist - r1 - r2
+            if gap < space:
+                push = ((space - gap) / space) ** 2 * gain
+                px += ex / dist * push
+                py += ey / dist * push
+                if -(ex * ch + ey * sh) / dist > 0.4:
+                    brake = min(brake, 0.25 + 0.75 * max(0.0, gap) / space)
+    return px, py, brake
+
+
+def smooth_loop(vals, half):
+    """Circular moving average of a list of (x, y) over ±half samples."""
+    n, w = len(vals), 2 * half + 1
+    sx = sum(vals[k % n][0] for k in range(-half, half + 1))
+    sy = sum(vals[k % n][1] for k in range(-half, half + 1))
+    out = []
+    for m in range(n):
+        out.append((sx / w, sy / w))
+        a, b = vals[(m - half) % n], vals[(m + half + 1) % n]
+        sx += b[0] - a[0]
+        sy += b[1] - a[1]
+    return out
+
+
+def relax(cast, rocks, rounds=24, fish=True):
+    """Contacts, solved on the whole loop at once: wherever two bodies (or a body and a
+    rock) still touch, both trails are nudged apart, and the nudge is spread over
+    about a second before and after, so swimmers veer early and smoothly instead of
+    bouncing. Repeats until nobody touches."""
+    n = len(cast[0].track)
+
+    def bodies_at(f, m):
+        (x0, y0), (x1, y1) = f.track[(m - 2) % n], f.track[(m + 2) % n]
+        h = math.atan2(y1 - y0, x1 - x0)
+        x, y = f.track[m]
+        return x, y, [(x + math.cos(h) * o, y + math.sin(h) * o, r) for o, r in f.circles]
+
+    for rnd in range(rounds):
+        disp = [[(0.0, 0.0)] * n for _ in cast]
+        hits = 0
+        for m in range(0, n, 2):
+            now = [bodies_at(f, m) for f in cast]
+            for i, f in enumerate(cast):
+                xi, yi, bi = now[i]
+                for j in range(i + 1, len(cast) if fish else 0):
+                    g = cast[j]
+                    xj, yj, bj = now[j]
+                    if math.hypot(xi - xj, yi - yj) > f.reach + g.reach + 8:
+                        continue
+                    pad = 2.0 if f.group == g.group else 6.0
+                    best = None
+                    for a in bi:
+                        for c in bj:
+                            dx, dy = a[0] - c[0], a[1] - c[1]
+                            d = math.hypot(dx, dy) or 1e-6
+                            gap = d - a[2] - c[2] - pad
+                            if gap < 0 and (best is None or gap < best[0]):
+                                best = (gap, dx / d, dy / d)
+                    if best:
+                        hits += 1
+                        gap, ux, uy = best
+                        mi, mj = f.L ** 2, g.L ** 2
+                        ki, kj = -gap * mj / (mi + mj), -gap * mi / (mi + mj)
+                        di, dj = disp[i][m], disp[j][m]
+                        disp[i][m] = (di[0] + ux * ki, di[1] + uy * ki)
+                        disp[j][m] = (dj[0] - ux * kj, dj[1] - uy * kj)
+                for rx, ry, rr in rocks:
+                    worst = None
+                    for a in bi:
+                        dx, dy = a[0] - rx, a[1] - ry
+                        d = math.hypot(dx, dy) or 1e-6
+                        gap = d - a[2] - rr - 6
+                        if gap < 0 and (worst is None or gap < worst[0]):
+                            worst = (gap, dx / d, dy / d)
+                    if worst:
+                        hits += 1
+                        di = disp[i][m]
+                        disp[i][m] = (di[0] - worst[1] * worst[0], di[1] - worst[2] * worst[0])
+        if not hits:
+            break
+        for i, f in enumerate(cast):
+            d = disp[i]
+            for m in range(1, n, 2):
+                a, b = d[m - 1], d[(m + 1) % n]
+                d[m] = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            late = rnd >= rounds - 6                       # later rounds: tighter, more exact fixes
+            spread, half = (1.4, 3) if late else (2.5, 8)
+            d = smooth_loop(smooth_loop(d, half), half)
+            f.track = [(x + spread * dx, y + spread * dy) for (x, y), (dx, dy) in zip(f.track, d)]
+
+
+def no_spurts(track, speed, limit=2.2, tries=40):
+    """Iron out any step that would be faster than `limit` × the cruising speed."""
+    n = len(track)
+    track = list(track)
+    for _ in range(tries):
+        bad = [k for k in range(n) if math.dist(track[k], track[(k + 1) % n]) > limit * speed * STEP]
+        if not bad:
+            break
+        for k in bad:
+            for m in range(k - 3, k + 5):
+                a, b, c = track[(m - 1) % n], track[m % n], track[(m + 1) % n]
+                track[m % n] = ((a[0] + 2 * b[0] + c[0]) / 4, (a[1] + 2 * b[1] + c[1]) / 4)
+    return track
+
+
+def even_pace(track, half=12, passes=3):
+    """Same trail, gentler pace: smooth how far the swimmer moves each step (±0.75 s),
+    then lay it back along the trail, so there are no sudden spurts."""
+    n = len(track)
+    seg = [math.dist(track[k], track[(k + 1) % n]) for k in range(n)]
+    pace = [(v, 0.0) for v in seg]
+    for _ in range(passes):
+        pace = smooth_loop(pace, half)
+    cum, total = [0.0], 0.0
+    for v in seg:
+        total += v
+        cum.append(total)
+    scale = total / (sum(v for v, _ in pace) or 1.0)
+    out, walked, k = [], 0.0, 0
+    for m in range(n):
+        while k < n - 1 and cum[k + 1] < walked:
+            k += 1
+        a, b = track[k], track[(k + 1) % n]
+        f = (walked - cum[k]) / (seg[k] or 1.0)
+        out.append((a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f))
+        walked += pace[m][0] * scale
+    return out
+
+
+def steer(i, f, tb, t, cast, bodies, rocks):
+    """One swimmer's wishes for this step: a direction to head for, and a speed."""
+    poly, npts, length = f.route.poly, len(f.route.poly), f.route.length
+    # follow the loop: pure pursuit of a point a little further along than where I am
+    near = [(k % npts) for k in range(f.idx - 30, f.idx + 50)]
+    f.idx = min(near, key=lambda k: (poly[k][0] - f.x) ** 2 + (poly[k][1] - f.y) ** 2)
+    if math.dist(poly[f.idx], (f.x, f.y)) > 1.5 * f.L:          # lost the way: look everywhere
+        f.idx = min(range(npts), key=lambda k: (poly[k][0] - f.x) ** 2 + (poly[k][1] - f.y) ** 2)
+    here = f.route.cum[f.idx]
+    (cx, cy), (gtx, gty) = f.route.at((here + max(1.6 * f.L, 1.2 * f.speed)) / length)
+    # keep to the timetable: hurry when behind it, ease off when ahead of it
+    U, k = tb.at(t)
+    behind = (((U - f.lag) % 1.0) * length - here + length / 2) % length - length / 2
+    goal = min(max(f.speed * k + (0.3 if f.lag == 0 else 0.6) * behind, 0.35 * f.speed), 1.8 * f.speed)
+    ch, sh = math.cos(f.h), math.sin(f.h)
+    d = math.hypot(cx - f.x, cy - f.y) or 1.0
+    wx, wy, brake = (cx - f.x) / d + 0.3 * gtx, (cy - f.y) / d + 0.3 * gty, 1.0
+    vx, vy = ch * f.s, sh * f.s
+    for j, g in enumerate(cast):
+        if g is f:
+            continue
+        same = g.group == f.group
+        space = 5.0 if same else 0.3 * f.L + 8
+        rx, ry = g.x - f.x, g.y - f.y
+        if math.hypot(rx, ry) > f.reach + g.reach + space + (f.s + g.s) * LOOK:
+            continue
+        px, py, br = repel(bodies[i], bodies[j], space, (ch, sh), 1.0 if same else 2.5)
+        wx, wy = wx + px, wy + py
+        if same:
+            continue
+        brake = min(brake, br)
+        # on a collision course? find the moment of closest approach and dodge it early
+        gvx, gvy = math.cos(g.h) * g.s, math.sin(g.h) * g.s
+        rvx, rvy = gvx - vx, gvy - vy
+        rv2 = rvx * rvx + rvy * rvy
+        tau = min(max(-(rx * rvx + ry * rvy) / rv2, 0.0), LOOK) if rv2 > 1e-6 else 0.0
+        gap = min(math.hypot(a[0] + vx * tau - b[0] - gvx * tau, a[1] + vy * tau - b[1] - gvy * tau) - a[2] - b[2]
+                  for a in bodies[i] for b in bodies[j])
+        if gap < space:
+            urgency = (1 - tau / LOOK) * min(1.0, (space - gap) / space)
+            ox, oy = -rx - rvx * tau, -ry - rvy * tau          # where they'll be, seen from me
+            od = math.hypot(ox, oy) or 1.0
+            side = 1.0 if (ch * oy - sh * ox) >= 0 else -1.0  # dodge to the side I'm already on
+            wx += (-sh * side + ox / od) * urgency * 1.8
+            wy += (ch * side + oy / od) * urgency * 1.8
+            if rx * ch + ry * sh > 0 and (g.L > f.L or rx * math.cos(g.h) + ry * math.sin(g.h) > 0):
+                brake = min(brake, 1 - 0.7 * urgency)        # give way to bigger ones and to those ahead
+    look = max(2.0 * f.L, f.s * LOOK)
+    for rx_, ry_, rr in rocks:                                  # swerve before reaching a rock
+        tx_, ty_ = rx_ - f.x, ry_ - f.y
+        along = tx_ * ch + ty_ * sh
+        if along < -rr or along > look + rr:
+            continue
+        lateral = ch * ty_ - sh * tx_                           # + : the rock is on my left
+        if abs(lateral) < rr + f.W + 14:
+            urgency = 1 - max(0.0, along - rr) / look
+            side = -1.0 if lateral > 0 else 1.0
+            wx += -sh * side * urgency * 3.0
+            wy += ch * side * urgency * 3.0
+    px, py, br = repel(bodies[i], rocks, 0.3 * f.L + 8, (ch, sh), 3.0)
+    return wx + px, wy + py, goal * min(brake, br)
+
+
+def choreograph(groups, rocks, seed):
+    rng = random.Random(seed * 131 + 3)
+    tables = [Timetable(g, rng) for g in groups]
+    plan_timetables(tables, rng)
+    cast = [f for tb in tables for f in tb.members]
+    table_of = {id(f): tb for tb in tables for f in tb.members}
+    for f in cast:
+        U, _ = table_of[id(f)].at(0.0)
+        (f.x, f.y), (tx, ty) = f.route.at((U - f.lag) % 1.0)
+        f.h, f.s, f.log = math.atan2(ty, tx), f.speed, []
+        f.idx = min(range(len(f.route.poly)), key=lambda k: math.dist(f.route.poly[k], (f.x, f.y)))
+    rock_circles = [(x, y, r) for x, y, r, _ in rocks]
+    steps = int(round(PERIOD / STEP))
+    for n in range(2 * steps):
+        t = n * STEP
+        bodies = [[(f.x + math.cos(f.h) * o, f.y + math.sin(f.h) * o, r) for o, r in f.circles] for f in cast]
+        wishes = [steer(i, f, table_of[id(f)], t, cast, bodies, rock_circles) for i, f in enumerate(cast)]
+        for f, (wx, wy, goal) in zip(cast, wishes):
+            dh = (math.atan2(wy, wx) - f.h + math.pi) % TAU - math.pi
+            limit = max(f.s, 0.3 * f.speed) / (0.85 * f.L) * STEP
+            f.h += max(-limit, min(limit, dh * 3.0 * STEP))
+            acc = 0.9 * f.speed * STEP
+            f.s += max(-2.5 * acc, min(acc, max(goal, 0.15 * f.speed) - f.s))
+            f.x += math.cos(f.h) * f.s * STEP
+            f.y += math.sin(f.h) * f.s * STEP
+        for f in cast:
+            f.log.append((f.x, f.y))
+
+    blend = int(round(8 / STEP))
+    for f in cast:
+        first, second = f.log[:steps], f.log[steps:]
+        track = []
+        for k in range(steps):           # the last 8 s fade into the first lap: a seamless loop
+            x, y = second[k]
+            if k >= steps - blend:
+                w = (k - steps + blend + 1) / blend
+                w = w * w * (3 - 2 * w)
+                x, y = x + (first[k][0] - x) * w, y + (first[k][1] - y) * w
+            track.append((x, y))
+        track = track[-1:] + track[:-1]  # track[m] is now the position at time m·STEP
+        for _ in range(2):               # soften the steering into a smooth glide
+            track = [(sum(track[(m + o) % steps][0] for o in range(-3, 4)) / 7,
+                      sum(track[(m + o) % steps][1] for o in range(-3, 4)) / 7) for m in range(steps)]
+        f.track = track
+    relax(cast, rock_circles)
+    for f in cast:
+        f.track = even_pace(f.track)
+    relax(cast, rock_circles, rounds=10)
+    for f in cast:
+        f.track = no_spurts(f.track, f.speed)
+    relax(cast, rock_circles, rounds=8, fish=False)     # last word: nobody is left on a rock
+    for f in cast:
+        f.track = no_spurts(f.track, f.speed, limit=2.6)
+        keys = f.track[::BAKE]
+        route = Route(keys)
+        fr = [route.cum[m * 64] / route.length for m in range(len(keys))] + [1.0]
+        kt = [m / len(keys) for m in range(len(keys))] + [1.0]
+        fmt = lambda v: f"{v:.4f}".rstrip("0").rstrip(".") or "0"
+        f.motion_xml = (f'<animateMotion dur="{PERIOD:.0f}s" repeatCount="indefinite" rotate="auto" '
+                        f'calcMode="linear" keyTimes="{";".join(map(fmt, kt))}" '
+                        f'keyPoints="{";".join(map(fmt, fr))}" path="{route.d}"/>')
+    return cast
+
+
+def pose(fish, t):
+    """Position and heading of a simulated swimmer at time t (s)."""
+    tr, n = fish.track, len(fish.track)
+    m = (t / STEP) % n
+    i = int(m)
+    (x0, y0), (x1, y1) = tr[i], tr[(i + 1) % n]
+    f = m - i
+    return (x0 + (x1 - x0) * f, y0 + (y1 - y0) * f), math.atan2(y1 - y0, x1 - x0)
+
+
+def min_gaps(cast):
+    """Smallest distance between two swimmers of different groups over the whole loop (debug)."""
+    worst = float("inf")
+    for m in range(0, len(cast[0].track), 4):
+        t = m * STEP
+        bodies = []
+        for f in cast:
+            (x, y), h = pose(f, t)
+            bodies.append([(x + math.cos(h) * o * f.L, y + math.sin(h) * o * f.L, r * f.W)
+                           for o, r in BODY[f.kind]])
+        for i in range(len(cast)):
+            for j in range(i + 1, len(cast)):
+                if cast[i].group == cast[j].group:
+                    continue
+                for x1, y1, r1 in bodies[i]:
+                    for x2, y2, r2 in bodies[j]:
+                        worst = min(worst, math.hypot(x1 - x2, y1 - y2) - r1 - r2)
+    return worst
 
 
 # ─────────────────────────────────── pond ───────────────────────────────────
@@ -1147,6 +1560,7 @@ def build_pond(seed: int, day: dt.date):
         k.route = make_route(rng, k.L, kinds[i], need[i])
         k.dur = round(k.route.length / k.speed, 1)
         k.begin = -round(rng.uniform(0, k.dur), 1)
+        k.kind, k.group, k.phase = "koi", k.uid, (-k.begin / k.dur) % 1
         kois.append(k)
 
     pads = place_pads(rng)
@@ -1162,6 +1576,12 @@ def build_pond(seed: int, day: dt.date):
     rng.shuffle(lotus_ok)
     lotus = set(lotus_ok[: rng.randint(1, 2)])
     arc = arctic(seed, kois, pads)
+    groups = [[k] for k in kois]
+    for name in ("pod", "line"):
+        members = [f for f in arc["swimmers"] if f.group == name]
+        if members:
+            groups.append(members)
+    choreograph(groups, arc["rocks"], seed)
 
     def on_rock(x, y, pad=8):
         return any(math.hypot(x - rx, y - ry) < rr + pad for rx, ry, rr, _ in arc["rocks"])
@@ -1170,21 +1590,27 @@ def build_pond(seed: int, day: dt.date):
         return (margin < x < W - margin and 30 < y < H - 30 and
                 all(math.hypot(x - px, y - py) > pr + 10 for px, py, pr in pads))
 
-    # ripples: the koi rises to "kiss" the surface
-    ripples = []
-    for i, k in enumerate(kois[:2]):
+    # ripples: the koi rises to "kiss" the surface; orcas come up to breathe
+    ripples, spouts = [], []
+    breathers = [(k, 0.38, 4 if i == 0 else 3) for i, k in enumerate(kois[:2])]
+    breathers += [(o, 0.24, 4 if o.uid == "o0" else 3) for o in arc["swimmers"] if o.kind == "orca"]
+    for fish, nose, count in breathers:
         chosen = []
-        for _ in range(200):
-            if len(chosen) == (2 if i == 0 else 1):
+        for _ in range(300):
+            if len(chosen) == count:
                 break
-            f = rng.uniform(0.02, 0.86)
-            if any(abs(f - c) < 0.25 for c in chosen):
+            t = rng.uniform(0, PERIOD - 6)
+            if any(abs(t - c) < 25 for c in chosen):
                 continue
-            (px, py), (tx, ty) = k.route.at(f)
-            hx, hy = px + tx * 0.38 * k.L, py + ty * 0.38 * k.L
-            if clear_spot(hx, hy):
-                chosen.append(f)
-                ripples.append(ripple(hx, hy, k.dur, f, k.begin, rng.uniform(34, 46)))
+            (px, py), h = pose(fish, t)
+            hx, hy = px + math.cos(h) * nose * fish.L, py + math.sin(h) * nose * fish.L
+            if clear_spot(hx, hy) and not on_rock(hx, hy, 20):
+                chosen.append(t)
+                if fish.kind == "koi":
+                    ripples.append(ripple(hx, hy, PERIOD, t / PERIOD, 0, rng.uniform(34, 46)))
+                else:
+                    ripples.append(ripple(hx, hy, PERIOD, t / PERIOD, 0, rng.uniform(40, 52), rings=2))
+                    spouts.append(spout(hx, hy, PERIOD, t / PERIOD, 0))
     for _ in range(3):  # stray drops
         for _ in range(100):
             x, y = rng.uniform(60, W - 60), rng.uniform(40, H - 40)
@@ -1315,8 +1741,8 @@ def build_pond(seed: int, day: dt.date):
            f'<g>{"".join(floor)}</g><g>{"".join(light)}</g>'
            f'<g>{arc["floor"]}{pad_shadows}{"".join(petals_bg)}</g>'
            f'<g>{shadows}</g><g>{fish}</g>'
-           f'<g>{"".join(ripples)}{arc["ripples"]}</g>'
-           f'<g>{pads_svg}</g><g>{arc["tops"]}</g><g>{arc["spouts"]}</g>'
+           f'<g>{"".join(ripples)}</g>'
+           f'<g>{pads_svg}</g><g>{arc["tops"]}</g><g>{"".join(spouts)}</g>'
            f'<g>{"".join(petals_fg)}</g><g>{"".join(glints)}</g>'
            f'<rect width="{W}" height="{H}" fill="url(#vignette)"/></g>'
            f'<rect x=".75" y=".75" width="{W - 1.5}" height="{H - 1.5}" rx="21.5" fill="none" '
