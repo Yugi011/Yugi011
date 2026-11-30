@@ -9,10 +9,10 @@
 
 # Hi, I'm Adrian 🎏
 
-**University computing student · FIRST Robotics · Unity game dev**
+**University computing student · Unity game dev · Aspiring AI & ML Engineer **
 
 I like building things and understanding how they work on the inside,<br/>
-from a competition robot to the koi swimming up there.
+from a competition robot, games, AI, to the koi swimming up there.
 
 </div>
 
@@ -21,12 +21,11 @@ from a competition robot to the koi swimming up there.
 ### 🌊 What I'm working on
 
 - 🎮 **A side-scroller in Unity**: a crow with a muscular humanoid body that can transform parts of itself. My own pixel art and enemy AI written from scratch.
-- 🌿 **A Git & GitHub workshop**: so getting started with version control stops being scary.
-- 🤖 **FIRST Robotics**: I competed in FIRST Tech Challenge and the FIRST Global Challenge.
+- 🌿 **Learning AI & ML Engineering**
 
 ### 🛠️ Tools
 
-`C#` · `Unity` · `Java` · `C++` · `Git` · `GitHub`
+`C#` · `Unity` · `Java` · `C++` · `Git` · `GitHub` · `python` · `pytorch` · `Jupyter Notebook`
 
 ### 🎏 The pond
 
