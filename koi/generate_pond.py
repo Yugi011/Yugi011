@@ -597,6 +597,531 @@ def petal_route(rng):
             f"{num(xs[3])} {num(y[3])}")
 
 
+# ─────────────────────────────── arctic visitors ───────────────────────────────
+# Orcas, penguins and polar bears resting on rocks. They use their own random
+# generator, so the koi, lily pads and petals of the day stay exactly the same.
+
+_FLUKE_HALF = [(0.92, 0.12), (0.97, 0.6), (1.02, 1.05), (1.08, 1.45), (1.15, 1.62), (1.13, 1.25), (1.11, 0.75),
+               (1.135, 0.3)]
+ORCA_FLUKE = _FLUKE_HALF + [(1.11, 0.0)] + [(s, -v) for s, v in reversed(_FLUKE_HALF)]   # (s, v/W)
+ORCA_PEC = [(-0.03, 0.0), (-0.01, 0.06), (0.03, 0.115), (0.08, 0.145), (0.125, 0.13), (0.115, 0.075), (0.06, 0.02)]
+ORCA_DORSAL = [(0.37, 0.0), (0.42, 0.1), (0.5, 0.11), (0.57, 0.04), (0.6, 0.0), (0.57, -0.04), (0.5, -0.11),
+               (0.42, -0.1)]
+PENG_FLIPPER = [(-0.03, 0.0), (0.0, 0.1), (0.05, 0.24), (0.1, 0.36), (0.13, 0.37), (0.12, 0.25), (0.08, 0.1),
+                (0.04, 0.01)]
+
+
+class Swimmer(Koi):
+    """Shares the koi's spine machinery (spine, map, fins, patches) with a different anatomy."""
+
+    def setup(self, rng, uid, variety, L, W, speed, period, depth, lam=1.3):
+        self.uid, self.variety, self.L, self.W, self.depth, self.lam = uid, variety, L, W, depth, lam
+        self.speed, self.period = speed, period
+        self.fin_phase = rng.uniform(0, TAU)
+        self.beat_begin = -rng.uniform(0, period)
+        self.route, self.dur, self.begin = None, 0.0, 0.0
+
+    def outline(self, ph, n=17):
+        S = [0.5 * (1 - math.cos(math.pi * i / n)) for i in range(n + 1)]
+        return closed_curve([self.map(s, self.width(s), ph) for s in S] +
+                            [self.map(s, -self.width(s), ph) for s in reversed(S[1:])])
+
+    def motion(self):
+        return (f'<animateMotion dur="{self.dur:.1f}s" begin="{self.begin:.1f}s" repeatCount="indefinite" '
+                f'rotate="auto" path="{self.route.d}"/>')
+
+
+class Orca(Swimmer):
+    """Orcas swim by beating their flukes up and down, so from above the body barely
+    sways sideways: the flukes look shorter and longer as they rise and fall."""
+
+    def __init__(self, rng, uid, L, speed):
+        self.setup(rng, uid, "Orca", L, 0.15 * L, speed, 0.85 * L / speed, ((16, 21), 6, .45, 1.0), lam=1.4)
+        white = [blob(rng, 0.2, sd * 0.8, 0.075, 0.32, wob=.05, npts=14) for sd in (1, -1)]      # eye patches
+        white += [blob(rng, 0.68, sd * 1.0, 0.11, 0.4, wob=.05, npts=14) for sd in (1, -1)]      # flank patches
+        self.patches = [("#f4f6f7", 1, white),
+                        ("#9aa2a8", .3, [blob(rng, 0.6, 0.0, 0.045, 0.35, wob=.08, npts=16)])]     # saddle
+
+    def width(self, s):
+        Wd = self.W
+        if s <= 0:
+            return 0.0
+        if s < 0.35:
+            return Wd * (1 - ((0.35 - s) / 0.35) ** 2) ** 0.55
+        if s <= 1.0:
+            return Wd * (1 - 0.86 * ((s - 0.35) / 0.65) ** 1.25)
+        return Wd * 0.14
+
+    def amp(self, s):
+        return self.L * (0.003 + 0.012 * (max(0.0, s - 0.2) / 0.8) ** 2)
+
+    def svg_defs(self) -> str:
+        u, T, b, Wd = self.uid, self.period, self.beat_begin, self.W
+        layers = [[self.blob_sv(bl) for bl in blobs] for _, _, blobs in self.patches]
+        F = {k: [] for k in ("body", "fluke", "pec", "dorsal", "blow", "hl1", "hl2")}
+        L_ = [[] for _ in layers]
+        for i in range(FRAMES):
+            ph = TAU * i / FRAMES
+
+            def m(s, v):
+                return self.map(s, v, ph)
+
+            F["body"].append(self.outline(ph))
+            fac = 0.78 + 0.22 * math.cos(ph)       # fluke foreshortening as it beats up and down
+            F["fluke"].append(closed_curve([m(0.93 + (s - 0.93) * fac, v * Wd) for s, v in ORCA_FLUKE]))
+            flap = 0.55 + 0.1 * math.sin(ph + self.fin_phase)
+            F["pec"].append("".join(closed_curve(self.fin(0.3, sd, 1.3, flap, ph, ORCA_PEC)) for sd in (1, -1)))
+            F["dorsal"].append(closed_curve([m(s, v * Wd) for s, v in ORCA_DORSAL]))
+            F["blow"].append(open_curve([m(0.115, 0.13 * Wd), m(0.1, 0), m(0.115, -0.13 * Wd)]))
+            F["hl1"].append(open_curve([m(0.06 + 0.74 * k / 7, 0) for k in range(8)]))
+            F["hl2"].append(open_curve([m(0.08 + 0.3 * k / 5, 0) for k in range(6)]))
+            for li, layer in enumerate(layers):
+                L_[li].append("".join(closed_curve([m(s, v) for s, v in bl]) for bl in layer))
+        g = [self.motion(),
+             morph(F["fluke"], 'fill="#121418"', T, b),
+             morph(F["pec"], 'fill="#17191e"', T, b),
+             f'<use href="#{u}b" fill="#121418"/>']
+        for (color, op, _), frames in zip(self.patches, L_):
+            g.append(morph(frames, f'fill="{color}" fill-opacity="{op}"', T, b))
+        g += [f'<use href="#{u}b" fill="none" stroke="#a9c3cb" stroke-opacity=".2" stroke-width="1.2"/>',
+              morph(F["hl1"], f'fill="none" stroke="#fff" stroke-opacity=".06" stroke-width="{num(Wd * .9)}" '
+                              'stroke-linecap="round"', T, b),
+              morph(F["hl2"], f'fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="{num(Wd * .35)}" '
+                              'stroke-linecap="round"', T, b),
+              morph(F["dorsal"], 'fill="#07080a" stroke="#6f7a82" stroke-opacity=".45" stroke-width=".7"', T, b),
+              morph(F["blow"], 'fill="none" stroke="#3c434a" stroke-width="1.3" stroke-linecap="round"', T, b)]
+        return (f'<path id="{u}b" d="{F["body"][0]}">{anim("d", F["body"], T, b)}</path>'
+                f'<g id="{u}">{"".join(g)}</g>')
+
+
+class Penguin(Swimmer):
+    """A swimming penguin: a little torpedo that 'flies' underwater with its flippers."""
+
+    def __init__(self, rng, uid, L, speed):
+        self.setup(rng, uid, "Penguin", L, 0.22 * L, speed, 0.42, ((5, 6), 1.8, .35, 1.0))
+        self.patches = [
+            ("#f3f4f2", [blob(rng, 0.64, sd * 1.1, 0.28, 0.3, wob=.04, npts=16) for sd in (1, -1)]),   # white sides
+            ("#f6a531", [blob(rng, 0.13, sd * 0.85, 0.045, 0.3, wob=.04, npts=10) for sd in (1, -1)]),  # ear patches
+        ]
+
+    def width(self, s):
+        Wd = self.W
+        if s <= 0:
+            return 0.0
+        if s < 0.2:
+            return Wd * 0.62 * math.sqrt(max(0.0, 1 - ((0.2 - s) / 0.2) ** 2))
+        if s < 0.45:
+            return Wd * (0.62 + 0.38 * math.sin(math.pi / 2 * (s - 0.2) / 0.25))
+        if s <= 1.0:
+            return Wd * (1 - 0.75 * ((s - 0.45) / 0.55) ** 1.5)
+        return Wd * 0.25
+
+    def amp(self, s):
+        return self.L * (0.006 + 0.025 * (max(0.0, s - 0.2) / 0.8) ** 2)
+
+    def svg_defs(self) -> str:
+        u, T, b, Wd = self.uid, self.period, self.beat_begin, self.W
+        layers = [[self.blob_sv(bl) for bl in blobs] for _, blobs in self.patches]
+        F = {k: [] for k in ("body", "flip", "feet", "beak", "hl")}
+        L_ = [[] for _ in layers]
+        for i in range(FRAMES):
+            ph = TAU * i / FRAMES
+
+            def m(s, v):
+                return self.map(s, v, ph)
+
+            F["body"].append(self.outline(ph, 11))
+            flap, reach = 0.5 + 0.55 * math.sin(ph), 0.8 + 0.2 * math.cos(ph)
+            F["flip"].append("".join(closed_curve(self.fin(0.32, sd, reach, flap, ph, PENG_FLIPPER))
+                                     for sd in (1, -1)))
+            F["feet"].append("".join(closed_curve([m(0.95, sd * .15 * Wd), m(1.12, sd * .5 * Wd),
+                                                   m(1.15, sd * .18 * Wd)]) for sd in (1, -1)))
+            F["beak"].append(closed_curve([m(0.03, .22 * Wd), m(-0.17, .03 * Wd), m(-0.17, -.03 * Wd),
+                                           m(0.03, -.22 * Wd)]))
+            F["hl"].append(open_curve([m(0.08 + 0.6 * k / 4, 0) for k in range(5)]))
+            for li, layer in enumerate(layers):
+                L_[li].append("".join(closed_curve([m(s, v) for s, v in bl]) for bl in layer))
+        g = [self.motion(),
+             morph(F["feet"], 'fill="#f19a6b"', T, b),
+             morph(F["flip"], 'fill="#1c2026"', T, b),
+             f'<use href="#{u}b" fill="#22262d"/>']
+        for (color, _), frames in zip(self.patches, L_):
+            g.append(morph(frames, f'fill="{color}"', T, b))
+        g += [morph(F["beak"], 'fill="#e9792e"', T, b),
+              morph(F["hl"], f'fill="none" stroke="#fff" stroke-opacity=".18" stroke-width="{num(Wd * .5)}" '
+                             'stroke-linecap="round"', T, b)]
+        return (f'<path id="{u}b" d="{F["body"][0]}">{anim("d", F["body"], T, b)}</path>'
+                f'<g id="{u}">{"".join(g)}</g>')
+
+
+def offset_pts(pts, d):
+    """The same loop shifted sideways by d px (a parallel lane)."""
+    n, out = len(pts), []
+    for i in range(n):
+        (ax, ay), (bx, by) = pts[i - 1], pts[(i + 1) % n]
+        tx, ty = bx - ax, by - ay
+        k = math.hypot(tx, ty) or 1.0
+        out.append((pts[i][0] - ty / k * d, pts[i][1] + tx / k * d))
+    return out
+
+
+def clearance(route, x, y, step=4):
+    return min(math.hypot(px - x, py - y) for px, py in route.poly[::step])
+
+
+def clear_of_rocks(route, rocks, margin):
+    return all(clearance(route, x, y) > r + margin for x, y, r, _ in rocks)
+
+
+def rock_outline(rng, r):
+    ph = [rng.uniform(0, TAU) for _ in range(2)]
+    pts = []
+    for j in range(13):
+        a = TAU * j / 13 + rng.uniform(-0.12, 0.12)
+        rr = r * (1 + 0.08 * math.sin(2 * a + ph[0]) + 0.06 * math.sin(3 * a + ph[1]) + rng.uniform(-0.06, 0.06))
+        pts.append((rr * math.cos(a), rr * math.sin(a)))
+    return pts
+
+
+def scaled(pts, f, dx=0.0, dy=0.0):
+    return [(x * f + dx, y * f + dy) for x, y in pts]
+
+
+def rock_floor(x, y, pts) -> str:
+    """What the rock looks like below the waterline: a dark base and its shadow."""
+    return (f'<g transform="translate({num(x)} {num(y)})">'
+            f'<path d="{closed_curve(scaled(pts, 1.22))}" fill="#06191c" opacity=".5" filter="url(#rockBlur)"/>'
+            f'<path d="{closed_curve(scaled(pts, 1.04, 16, 21))}" fill="#000" opacity=".3" filter="url(#rockBlur)"/>'
+            '</g>')
+
+
+def boulder(d, cid) -> str:
+    """One boulder: gradient fill, shaded rim (clipped inside) and a dark outline."""
+    return (f'<clipPath id="{cid}"><path d="{d}"/></clipPath>'
+            f'<path d="{d}" fill="url(#rockG)"/>'
+            f'<path d="{d}" fill="none" stroke="#141b1e" stroke-opacity=".35" stroke-width="12" '
+            f'clip-path="url(#{cid})"/>'
+            f'<path d="{d}" fill="none" stroke="#273034" stroke-opacity=".7" stroke-width="1.2"/>')
+
+
+def rock_top(rng, x, y, r, pts, uid) -> str:
+    d = closed_curve(pts)
+    side = []      # smaller boulders peeking out around the main one
+    for j in range(rng.randint(2, 4)):
+        a, br = rng.uniform(0, TAU), rng.uniform(0.22, 0.34) * r
+        bx, by = (0.86 * r) * math.cos(a), (0.86 * r) * math.sin(a)
+        side.append(boulder(closed_curve(scaled(rock_outline(rng, br), 1, bx, by)), f"{uid}s{j}"))
+    facets = []
+    for _ in range(rng.randint(2, 3)):
+        a, rr = rng.uniform(0, TAU), rng.uniform(0.25, 0.45) * r
+        c0 = (rng.uniform(-0.3, 0.3) * r, rng.uniform(-0.3, 0.3) * r)
+        fp = [(c0[0] + rr * math.cos(a + k * TAU / 5 + rng.uniform(-.3, .3)) * rng.uniform(.6, 1),
+               c0[1] + rr * math.sin(a + k * TAU / 5 + rng.uniform(-.3, .3)) * rng.uniform(.6, 1)) for k in range(5)]
+        facets.append("M" + "L".join(P(q) for q in fp) + "Z")
+    cracks = []
+    for _ in range(rng.randint(2, 3)):
+        a, ln = rng.uniform(0, TAU), rng.uniform(0.3, 0.55) * r
+        p0 = (rng.uniform(-0.35, 0.35) * r, rng.uniform(-0.35, 0.35) * r)
+        p2 = (p0[0] + ln * math.cos(a), p0[1] + ln * math.sin(a))
+        p1 = mid(p0, p2)
+        p1 = (p1[0] + rng.uniform(-6, 6), p1[1] + rng.uniform(-6, 6))
+        cracks.append(f"M{P(p0)}Q{P(p1)} {P(p2)}")
+    snow = []
+    for _ in range(rng.randint(1, 2)):
+        sr = rng.uniform(0.18, 0.3) * r
+        a, dist = rng.uniform(math.pi, 1.75 * math.pi), rng.uniform(0.15, 0.75 * r - sr)
+        cx, cy = dist * math.cos(a), dist * math.sin(a)
+        sp = [(cx + sr * (1 + rng.uniform(-.2, .2)) * math.cos(TAU * j / 9),
+               cy + sr * 0.75 * (1 + rng.uniform(-.2, .2)) * math.sin(TAU * j / 9)) for j in range(9)]
+        snow.append(closed_curve(sp))
+    lap = rng.uniform(3, 4.5)
+    lap_b = -rng.uniform(0, lap)
+    hl = closed_curve(scaled(pts, 0.8, -0.06 * r, -0.08 * r))
+    return (f'<g transform="translate({num(x)} {num(y)})">'
+            f'<g><animateTransform attributeName="transform" type="scale" values="1;1.16" dur="{lap:.1f}s" '
+            f'begin="{lap_b:.1f}s" repeatCount="indefinite"/>'
+            f'<path d="{d}" fill="none" stroke="#dff7f2" stroke-width="1.5" stroke-opacity="0">'
+            f'<animate attributeName="stroke-opacity" values=".45;0" dur="{lap:.1f}s" '
+            f'begin="{lap_b:.1f}s" repeatCount="indefinite"/></path></g>'
+            f'<path d="{d}" fill="none" stroke="#e6faf5" stroke-opacity=".28" stroke-width="6"/>'
+            f'{"".join(side)}{boulder(d, uid + "m")}'
+            f'<path d="{hl}" fill="#fff" opacity=".06"/>'
+            f'<path d="{"".join(facets)}" fill="#fff" opacity=".07" stroke="#1f282b" stroke-opacity=".25" '
+            'stroke-width=".8" stroke-linejoin="round"/>'
+            f'<path d="{"".join(cracks)}" fill="none" stroke="#2c3639" stroke-opacity=".6" stroke-width="1.3" '
+            'stroke-linecap="round"/>'
+            f'<path d="{"".join(snow)}" fill="#f2f7f9" stroke="#c9dbe2" stroke-width=".8"/>'
+            '</g>')
+
+
+def polar_bear(rng, cub=False) -> str:
+    """A polar bear lying belly-down ('sploot'), seen from above, head toward +x."""
+    fur = "#ede7da"
+    body = [(-31, 0), (-29, 9), (-20, 15), (-5, 16.5), (8, 15), (16, 10), (20, 5), (21, 0), (20, -5), (16, -10),
+            (8, -15), (-5, -16.5), (-20, -15), (-29, -9)]
+    head = [(15, -7), (21, -9.5), (29, -8.5), (35, -5.5), (40, -2.2), (41.5, 0), (40, 2.2), (35, 5.5), (29, 8.5),
+            (21, 9.5), (15, 7)]
+    legs = "".join(f'<path d="M-20 {9 * s}L-36 {13 * s}M10 {11 * s}L24 {15 * s}"/>' for s in (1, -1))
+    pads = "".join(f'<ellipse cx="-38.3" cy="{13.6 * s}" rx="2.5" ry="3.1"/>'
+                   + "".join(f'<circle cx="-41.2" cy="{num(13.6 * s + o)}" r=".9"/>' for o in (-2.4, 0, 2.4))
+                   for s in (1, -1))
+    breath = rng.uniform(3.6, 4.8)
+    look = rng.uniform(6, 9) if cub else rng.uniform(8, 12)
+    swing = "-20 17 0;22 17 0;-20 17 0" if cub else "-8 17 0;10 17 0;-8 17 0"
+    return (f'<g fill="none" stroke="{fur}" stroke-width="8.5" stroke-linecap="round">{legs}</g>'
+            f'<g fill="#4b4641">{pads}</g>'
+            f'<g>{ease(breath, -rng.uniform(0, breath), "transform", "1 1;1.012 1.035;1 1", "scale")}'
+            f'<path d="{closed_curve(body)}" fill="url(#fur)"/>'
+            f'<circle cx="-31.5" cy="0" r="2.6" fill="{fur}"/>'
+            '<path d="M-22 0L10 0" stroke="#fff" stroke-opacity=".35" stroke-width="9" stroke-linecap="round"/></g>'
+            f'<g>{ease(look, -rng.uniform(0, look), "transform", swing)}'
+            f'<path d="{closed_curve(head)}" fill="url(#fur)"/>'
+            f'<circle cx="21.5" cy="8.2" r="3.2" fill="{fur}"/><circle cx="21.5" cy="-8.2" r="3.2" fill="{fur}"/>'
+            '<circle cx="21.8" cy="8.2" r="1.6" fill="#cfc6b5"/><circle cx="21.8" cy="-8.2" r="1.6" fill="#cfc6b5"/>'
+            '<ellipse cx="37" cy="0" rx="4.2" ry="3.4" fill="#e3dccd"/>'
+            '<circle cx="32" cy="3.6" r="1" fill="#1b1a19"/><circle cx="32" cy="-3.6" r="1" fill="#1b1a19"/>'
+            '<ellipse cx="40.4" cy="0" rx="1.8" ry="2.5" fill="#1b1a19"/>'
+            '<circle cx="40" cy="-.9" r=".5" fill="#fff" opacity=".6"/></g>')
+
+
+def standing_penguin(rng) -> str:
+    """An emperor-ish penguin standing up, seen from above, beak toward +x."""
+    look = rng.uniform(5, 9)
+    a1, a2 = rng.uniform(20, 35), -rng.uniform(20, 35)
+    head = (f'<animateTransform attributeName="transform" type="rotate" '
+            f'values="0 2.6 0;0 2.6 0;{a1:.0f} 2.6 0;{a1:.0f} 2.6 0;{a2:.0f} 2.6 0;{a2:.0f} 2.6 0;0 2.6 0" '
+            f'keyTimes="0;.25;.3;.55;.6;.85;1" dur="{look:.1f}s" begin="{-rng.uniform(0, look):.1f}s" '
+            'repeatCount="indefinite"/>')
+    flap = ""
+    if rng.random() < 0.4:
+        fd = rng.uniform(4, 7)
+        flap = (f'<animateTransform attributeName="transform" type="rotate" values="0;0;-35;0;-35;0;0" '
+                f'keyTimes="0;.7;.75;.8;.85;.9;1" dur="{fd:.1f}s" begin="{-rng.uniform(0, fd):.1f}s" '
+                'repeatCount="indefinite"/>')
+    flippers = "".join(f'<g transform="scale(1 {s})"><g transform="translate(0 5.6)"><g>{flap}'
+                       '<ellipse cx="-2.6" cy="1.2" rx="4.4" ry="1.4" transform="rotate(-16)" fill="#1b1f25"/>'
+                       '</g></g></g>' for s in (1, -1))
+    return (f'{flippers}'
+            '<ellipse cx="5.4" cy="2.3" rx="1.6" ry="1" fill="#f0a07a"/>'
+            '<ellipse cx="5.4" cy="-2.3" rx="1.6" ry="1" fill="#f0a07a"/>'
+            '<ellipse cx="1.2" cy="0" rx="6.6" ry="5.3" fill="#f5f4ee"/>'
+            '<ellipse cx="-.9" cy="0" rx="6.6" ry="5.4" fill="#1f232a"/>'
+            f'<g>{head}<circle cx="2.6" cy="0" r="3.7" fill="#191c22"/>'
+            '<ellipse cx="2.2" cy="3" rx="1.6" ry="1" fill="#f6a531"/>'
+            '<ellipse cx="2.2" cy="-3" rx="1.6" ry="1" fill="#f6a531"/>'
+            '<path d="M5.6 -1.1L10 0L5.6 1.1Z" fill="#2b2b2e"/><path d="M5.8 .2L9 .1L5.8 .9Z" fill="#f07c2a"/>'
+            '<circle cx="1.5" cy="-1.3" r="1.2" fill="#fff" opacity=".15"/></g>')
+
+
+def spout(x, y, dur, f, begin) -> str:
+    """An orca breathing out: a puff of mist over the blowhole."""
+    e, out = 0.04 / dur, []
+    for k in range(3):
+        st = f + k * 0.12 / dur
+        en = st + (1.6 + 0.3 * k) / dur
+        kt = f"0;{st - e:.4f};{st:.4f};{en:.4f};1"
+        common = f'dur="{dur:.1f}s" begin="{begin:.1f}s" repeatCount="indefinite" keyTimes="{kt}"'
+        dx, dy = 2.5 * (k - 1), -1.5 * k
+        out.append(f'<circle cx="{num(x + dx)}" cy="{num(y + dy)}" r="0" fill="url(#mist)" opacity="0">'
+                   f'<animate attributeName="r" {common} values="0;0;3;{14 + 6 * k};{14 + 6 * k}"/>'
+                   f'<animate attributeName="opacity" {common} values="0;0;.9;0;0"/></circle>')
+    return "".join(out)
+
+
+def place_rocks(rng, swimmers, pads, plans=(("bears", (64, 76)), ("penguins", (42, 54)), ("bear", (50, 60))),
+                rocks=None):
+    """Up to three rocks where they don't block anyone's route or a lily pad."""
+    paths = [(k.route.poly[::5], 0.2 * k.L + 6) for k in swimmers]
+    rocks = list(rocks or [])
+
+    def free(x, y, r):
+        if any(math.hypot(x - rx, y - ry) < r + rr + 25 for rx, ry, rr, _ in rocks):
+            return False
+        if any(math.hypot(x - px, y - py) < r + pr + 8 for px, py, pr in pads):
+            return False
+        for pts, extra in paths:
+            lim = r + extra
+            if any(abs(px - x) < lim and abs(py - y) < lim and math.hypot(px - x, py - y) < lim for px, py in pts):
+                return False
+        return True
+
+    for kind, (r0, r1) in plans:
+        placed = False
+        for shrink in (1.0, 0.85, 0.72):
+            for _ in range(300):
+                r = rng.uniform(r0, r1) * shrink
+                band = rng.random()
+                if band < 0.3:      # along the top
+                    x, y = rng.uniform(r, W - r), rng.uniform(0.7 * r, r)
+                elif band < 0.6:    # along the bottom
+                    x, y = rng.uniform(r, W - r), rng.uniform(H - r, H - 0.7 * r)
+                elif band < 0.8:    # along the sides
+                    x = rng.choice((rng.uniform(0.8 * r, 1.1 * r), rng.uniform(W - 1.1 * r, W - 0.8 * r)))
+                    y = rng.uniform(0.7 * r, H - 0.7 * r)
+                else:               # anywhere
+                    x, y = rng.uniform(r, W - r), rng.uniform(r, H - r)
+                corner = (x < 1.4 * r or x > W - 1.4 * r) and (y < 1.4 * r or y > H - 1.4 * r)
+                if not corner and free(x, y, r):
+                    rocks.append((x, y, r, "bear" if kind == "bears" and r < 60 else kind))
+                    placed = True
+                    break
+            if placed:
+                break
+    return rocks
+
+
+def arctic(seed, kois, pads):
+    """Orcas, swimming penguins, and rocks with polar bears and penguins on them."""
+    rng = random.Random(seed * 1_000_003 + 17)
+    swimmers, surface = [], []
+
+    # ── a mother orca and her calf, side by side ──
+    Lm = rng.uniform(108, 120)
+    mom = Orca(rng, "o0", Lm, Lm * rng.uniform(0.55, 0.65))
+    calf = Orca(rng, "o1", Lm * 0.66, mom.speed * 0.95)
+    options = []          # a few possible orca routes; keep the one that leaves the most room for rocks
+    for _ in range(400):
+        if len(options) == 6:
+            break
+        pts = oval_pts(rng, rng.uniform(380, 620), rng.uniform(162, 178), rng.uniform(270, 330),
+                       rng.uniform(1.2, 2.5), rng.uniform(-0.4, -0.1), rng.uniform(-0.08, 0.08), rng.uniform(0, 0.2))
+        if rng.random() < 0.5:
+            pts.reverse()
+        route = Route(pts)
+        if route.min_radius() < 0.95 * Lm or route.visible() < 0.55:
+            continue
+        lane = route
+        for d in (rng.choice((-1, 1)) * 40,):
+            alt = Route(offset_pts(pts, d))
+            if alt.min_radius() >= 0.95 * calf.L and alt.visible() >= 0.5:
+                lane = alt
+        options.append((route, lane))
+
+    best = None
+    for idx, (route, lane) in enumerate(options or [(None, None)]):
+        mom.route, calf.route = route, lane
+        crowd = kois + ([mom, calf] if route else [])
+        rrng = random.Random(seed * 7919 + idx)
+        rocks = place_rocks(rrng, crowd, pads)
+        kinds = [kind for *_, kind in rocks]
+        score = (min(2, sum(k.startswith("bear") for k in kinds)), "penguins" in kinds)
+        if best is None or score > best[0]:
+            best = (score, route, lane, rocks, rrng, crowd)
+        if score == (2, True):
+            break
+    _, mom.route, calf.route, rocks, rrng, crowd = best
+    # crowded day? a lily pad may make room so the bears and penguins always get a rock
+    have = [kind for *_, kind in rocks]
+    bear_rocks = sum(k.startswith("bear") for k in have)
+    missing = ([("bears", (64, 76))] if bear_rocks == 0 else []) + \
+              ([("penguins", (42, 54))] if "penguins" not in have else []) + \
+              ([("bear", (50, 60))] if bear_rocks < 2 else [])
+    if missing:
+        rocks = place_rocks(rrng, crowd, [], missing, rocks)
+    outlines = [rock_outline(rng, r) for _, _, r, _ in rocks]
+
+    if mom.route:
+        mom.dur = round(mom.route.length / mom.speed, 1)
+        lag = (0.012 if calf.route is not mom.route else 0.55 * Lm / mom.route.length) * mom.dur
+        mom.begin = -round(rng.uniform(lag + 1, mom.dur), 1)
+        calf.dur, calf.begin = mom.dur, mom.begin + lag
+        calf.speed = calf.route.length / calf.dur
+        calf.period = 0.8 * calf.L / calf.speed
+        calf.beat_begin = -rng.uniform(0, calf.period)
+        swimmers += [mom, calf]
+        for o in (mom, calf):     # breathe at the surface a couple of times per lap
+            chosen = []
+            for _ in range(200):
+                if len(chosen) == (2 if o is mom else 1):
+                    break
+                f = rng.uniform(0.02, 0.9)
+                if any(abs(f - c) < 0.2 for c in chosen):
+                    continue
+                (px, py), (tx, ty) = o.route.at(f)
+                hx, hy = px + tx * 0.24 * o.L, py + ty * 0.24 * o.L
+                if 40 < hx < W - 40 and 30 < hy < H - 30 and all(math.hypot(hx - x, hy - y) > r + 20
+                                                                  for x, y, r, _ in rocks):
+                    chosen.append(f)
+                    surface.append((ripple(hx, hy, o.dur, f, o.begin, rng.uniform(40, 52), rings=2),
+                                    spout(hx, hy, o.dur, f, o.begin)))
+
+    # ── a little line of penguins swimming near their rock ──
+    home = next(((x, y, r) for x, y, r, kind in rocks if kind == "penguins"), (W / 2, H / 2, 0))
+    Lp = rng.uniform(28, 32)
+    peng_route = None
+    for attempt in range(600):
+        hx, hy, hr = home if attempt < 300 else (rng.uniform(150, W - 150), rng.uniform(100, H - 100), 0)
+        a = math.atan2(H / 2 - hy, W / 2 - hx) + rng.uniform(-0.7, 0.7)
+        dist = hr + rng.uniform(45, 110) if hr else 0
+        pts = oval_pts(rng, hx + dist * math.cos(a), hy + dist * math.sin(a), rng.uniform(70, 130),
+                       rng.uniform(1.0, 2.0), rng.uniform(-0.2, 0.2), rng.uniform(-0.8, 0.8), rng.uniform(0, 0.3))
+        if rng.random() < 0.5:
+            pts.reverse()
+        route = Route(pts)
+        if route.visible(8) >= 0.95 and clear_of_rocks(route, rocks, 8) and route.min_radius() >= 1.05 * Lp:
+            peng_route = route
+            break
+    if peng_route:
+        speed = Lp * rng.uniform(2.0, 2.4)
+        dur = round(peng_route.length / speed, 1)
+        lead = -round(rng.uniform(4, 4 + dur), 1)
+        for j in range(rng.randint(3, 4)):
+            p = Penguin(rng, f"p{j}", Lp * rng.uniform(0.92, 1.05), speed)
+            p.route, p.dur = peng_route, dur
+            p.begin = lead + j * 1.5 * Lp / speed
+            swimmers.append(p)
+
+    # ── rocks, and who sits on them ──
+    floor, tops = [], []
+    for (x, y, r, kind), pts in zip(rocks, outlines):
+        floor.append(rock_floor(x, y, pts))
+        top = [rock_top(rng, x, y, r, pts, f"r{len(tops)}")]
+        heading = rng.uniform(0, 360)
+        hx, hy = math.cos(math.radians(heading)), math.sin(math.radians(heading))
+        if kind in ("bears", "bear"):
+            sc = min(0.85, 0.72 * r / 42)
+            bears = [(x - hy * 8 * sc * (kind == "bears"), y + hx * 8 * sc * (kind == "bears"), heading, sc, False)]
+            if kind == "bears":
+                ch = heading + rng.uniform(-30, 30)
+                bears.append((x + hy * 20 * sc + hx * 6 * sc, y - hx * 20 * sc + hy * 6 * sc, ch, sc * 0.52, True))
+            for bx, by, hd, s, cub in bears:
+                top.append(f'<ellipse cx="{num(bx + 4)}" cy="{num(by + 5)}" rx="{num(38 * s)}" ry="{num(17 * s)}" '
+                           f'transform="rotate({num(hd)} {num(bx + 4)} {num(by + 5)})" fill="#000" opacity=".2"/>'
+                           f'<g transform="translate({num(bx)} {num(by)}) rotate({num(hd)}) scale({s:.2f})">'
+                           f'{polar_bear(rng, cub)}</g>')
+        else:
+            spots, want = [], rng.randint(3, 4)
+            for _ in range(200):
+                if len(spots) == want:
+                    break
+                a, dd = rng.uniform(0, TAU), rng.uniform(0, 0.55 * r)
+                px, py = x + dd * math.cos(a), y + dd * math.sin(a)
+                if all(math.hypot(px - qx, py - qy) > 21 for qx, qy in spots):
+                    spots.append((px, py))
+            for px, py in sorted(spots, key=lambda q: q[1]):
+                hd = math.degrees(math.atan2(H / 2 - py, W / 2 - px)) + rng.uniform(-70, 70)
+                top.append(f'<ellipse cx="{num(px + 2)}" cy="{num(py + 3)}" rx="9" ry="7.5" fill="#000" opacity=".2"/>'
+                           f'<g transform="translate({num(px)} {num(py)}) rotate({num(hd)}) scale(1.3)">'
+                           f'{standing_penguin(rng)}</g>')
+        tops.append("".join(top))
+    return dict(rocks=rocks, swimmers=swimmers,
+                hidden_pads={i for i, (px, py, pr) in enumerate(pads)
+                             if any(math.hypot(px - x, py - y) < pr + r + 8 for x, y, r, _ in rocks)}, floor="".join(floor), tops="".join(tops),
+                ripples="".join(r for r, _ in surface), spouts="".join(s for _, s in surface))
+
+
+ARCTIC_DEFS = (
+    '<filter id="rockBlur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>'
+    '<radialGradient id="rockG" cx=".36" cy=".3" r=".78"><stop offset="0" stop-color="#a3adb0"/>'
+    '<stop offset=".5" stop-color="#727e82"/><stop offset="1" stop-color="#434d52"/></radialGradient>'
+    '<radialGradient id="fur" cx=".42" cy=".38" r=".7"><stop offset="0" stop-color="#fdfbf5"/>'
+    '<stop offset=".65" stop-color="#ede6d6"/><stop offset="1" stop-color="#d3c9b5"/></radialGradient>'
+    '<radialGradient id="mist"><stop offset="0" stop-color="#fff" stop-opacity=".9"/>'
+    '<stop offset=".6" stop-color="#eef9f7" stop-opacity=".45"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>'
+    '</radialGradient>'
+)
+
+
 # ─────────────────────────────────── pond ───────────────────────────────────
 
 def build_pond(seed: int, day: dt.date):
@@ -636,6 +1161,10 @@ def build_pond(seed: int, day: dt.date):
     lotus_ok = [i for i, p in enumerate(pads) if fits_lotus(p)]
     rng.shuffle(lotus_ok)
     lotus = set(lotus_ok[: rng.randint(1, 2)])
+    arc = arctic(seed, kois, pads)
+
+    def on_rock(x, y, pad=8):
+        return any(math.hypot(x - rx, y - ry) < rr + pad for rx, ry, rr, _ in arc["rocks"])
 
     def clear_spot(x, y, margin=40):
         return (margin < x < W - margin and 30 < y < H - 30 and
@@ -661,7 +1190,9 @@ def build_pond(seed: int, day: dt.date):
             x, y = rng.uniform(60, W - 60), rng.uniform(40, H - 40)
             if clear_spot(x, y):
                 d = rng.uniform(7, 12)
-                ripples.append(ripple(x, y, d, 0.08, -rng.uniform(0, d), rng.uniform(22, 32), rings=2))
+                drop = ripple(x, y, d, 0.08, -rng.uniform(0, d), rng.uniform(22, 32), rings=2)
+                if not on_rock(x, y, 30):
+                    ripples.append(drop)
                 break
 
     # ── defs ──
@@ -693,7 +1224,8 @@ def build_pond(seed: int, day: dt.date):
         defs.append(f'<radialGradient id="pb{j}"><stop offset="0" stop-color="{c}" stop-opacity=".9"/>'
                     f'<stop offset=".7" stop-color="{c}" stop-opacity=".55"/>'
                     f'<stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>')
-    for k in kois:
+    defs.append(ARCTIC_DEFS)
+    for k in kois + arc["swimmers"]:
         (_, blur, op, _) = k.depth
         defs.append(f'<filter id="sh{k.uid}" x="-40%" y="-40%" width="180%" height="180%">'
                     f'<feGaussianBlur in="SourceAlpha" stdDeviation="{blur}"/>'
@@ -728,7 +1260,7 @@ def build_pond(seed: int, day: dt.date):
                      f'transform="rotate({rng.randint(-30, 30)} {num(x)} {num(y)})" fill="url(#cau)"/></g>')
 
     pad_shadows = "".join(f'<ellipse cx="{num(x + 16)}" cy="{num(y + 20)}" rx="{num(r * 1.04)}" ry="{num(r)}" '
-                          'fill="url(#padShadow)"/>' for x, y, r in pads)
+                          'fill="url(#padShadow)"/>' for i, (x, y, r) in enumerate(pads) if i not in arc["hidden_pads"])
 
     petals_bg, petals_fg = [], []
     shape = ("M0 -3.2C1 -5.2 4.6 -4.6 4.6 -.6C4.6 3 1.8 5.4 0 6C-1.8 5.4 -4.6 3 -4.6 -.6"
@@ -753,22 +1285,27 @@ def build_pond(seed: int, day: dt.date):
         x, y = rng.uniform(20, W - 20), rng.uniform(15, H - 15)
         a = rng.uniform(0.05, 0.8)
         d = rng.uniform(4, 9)
-        glints.append(f'<ellipse cx="{num(x)}" cy="{num(y)}" rx="{rng.uniform(1.5, 4):.1f}" '
+        glint = (f'<ellipse cx="{num(x)}" cy="{num(y)}" rx="{rng.uniform(1.5, 4):.1f}" '
                       f'ry="{rng.uniform(.6, 1.2):.1f}" fill="#fff" opacity="0">'
                       f'<animate attributeName="opacity" values="0;0;.7;0;0" '
                       f'keyTimes="0;{a:.3f};{a + .06:.3f};{a + .16:.3f};1" dur="{d:.1f}s" '
-                      f'begin="{-rng.uniform(0, d):.1f}s" repeatCount="indefinite"/></ellipse>')
+                 f'begin="{-rng.uniform(0, d):.1f}s" repeatCount="indefinite"/></ellipse>')
+        if not on_rock(x, y):
+            glints.append(glint)
 
+    swimmers = list(reversed(kois)) + arc["swimmers"]
     shadows = "".join(f'<use href="#{k.uid}" transform="translate({k.depth[0][0]} {k.depth[0][1]})" '
-                      f'filter="url(#sh{k.uid})"/>' for k in reversed(kois))
-    fish = "".join(f'<use href="#{k.uid}" opacity="{k.depth[3]}"/>' for k in reversed(kois))
-    pads_svg = "".join(lily_pad(rng, i, x, y, r, i in lotus) for i, (x, y, r) in enumerate(pads))
+                      f'filter="url(#sh{k.uid})"/>' for k in swimmers)
+    fish = "".join(f'<use href="#{k.uid}" opacity="{k.depth[3]}"/>' for k in swimmers)
+    pads_svg = "".join(svg for i, svg in enumerate(lily_pad(rng, i, x, y, r, i in lotus)
+                                                  for i, (x, y, r) in enumerate(pads)) if i not in arc["hidden_pads"])
 
     names = [k.variety for k in kois]
     stamp = f"{MONTHS[day.month - 1][:3].lower()} {day.day:02d} · {day.year}"
     title = "Animated koi pond, made 100% with code"
     desc = ("Top-down view of a pond: " + ", ".join(names) +
-            " swim between lily pads, lotus flowers and floating petals. Generated by koi/generate_pond.py.")
+            " swim between lily pads, lotus flowers and floating petals, with orcas, swimming penguins"
+            " and polar bears resting on rocks. Generated by koi/generate_pond.py.")
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
            f'role="img" aria-labelledby="ttl dsc"><title id="ttl">{title}</title><desc id="dsc">{desc}</desc>'
            f'<!-- 🎏 generated by koi/generate_pond.py · seed {seed} · do not edit by hand -->'
@@ -776,10 +1313,11 @@ def build_pond(seed: int, day: dt.date):
            f'<g clip-path="url(#pond)">'
            f'<rect width="{W}" height="{H}" fill="url(#water)"/><rect width="{W}" height="{H}" fill="url(#glow)"/>'
            f'<g>{"".join(floor)}</g><g>{"".join(light)}</g>'
-           f'<g>{pad_shadows}{"".join(petals_bg)}</g>'
+           f'<g>{arc["floor"]}{pad_shadows}{"".join(petals_bg)}</g>'
            f'<g>{shadows}</g><g>{fish}</g>'
-           f'<g>{"".join(ripples)}</g>'
-           f'<g>{pads_svg}</g><g>{"".join(petals_fg)}</g><g>{"".join(glints)}</g>'
+           f'<g>{"".join(ripples)}{arc["ripples"]}</g>'
+           f'<g>{pads_svg}</g><g>{arc["tops"]}</g><g>{arc["spouts"]}</g>'
+           f'<g>{"".join(petals_fg)}</g><g>{"".join(glints)}</g>'
            f'<rect width="{W}" height="{H}" fill="url(#vignette)"/></g>'
            f'<rect x=".75" y=".75" width="{W - 1.5}" height="{H - 1.5}" rx="21.5" fill="none" '
            'stroke="#bff3e6" stroke-opacity=".12" stroke-width="1.5"/>'
