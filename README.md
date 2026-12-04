@@ -30,7 +30,7 @@ from a competition robot, games, AI, to the koi swimming up there.
 ### 🎏 The pond
 
 <!-- KOI:START -->
-Swimming today, December 3, 2026: **Kohaku** (white and red), **Shusui** (blue with red flanks) and **Tancho** (a single red spot on the head). <sub>Seed `20261203`.</sub>
+Swimming today, December 4, 2026: **Tancho** (a single red spot on the head), **Sanke** (white, red and black) and **Yamabuki Ogon** (metallic gold). <sub>Seed `20261204`.</sub>
 <!-- KOI:END -->
 
 <details>
